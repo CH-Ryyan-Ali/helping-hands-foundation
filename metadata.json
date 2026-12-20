@@ -1,0 +1,6 @@
+{
+  "name": "Helping Hands Foundation",
+  "description": "Helping Hands Foundation delivers free education, women's skills training, food relief and community support across Islamabad and Peshawar. Donate or sponsor a programme today.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

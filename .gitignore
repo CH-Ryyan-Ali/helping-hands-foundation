@@ -1,0 +1,46 @@
+# Dependencies & build output
+node_modules/
+build/
+dist/
+coverage/
+
+# Environment variables & secrets
+.env*
+!.env.example
+.dev.vars
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.jks
+
+# Local databases, uploads & backups (root-anchored so src/data/ stays tracked)
+/data/
+/uploads/
+/public/uploads/
+/backups/
+hhf-backup*.json
+*backup*.json
+pre-restore-*.json
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+
+# Hosting & workspace artifacts
+.aistudio/
+.vercel/
+.netlify/
+.wrangler/
+
+# Logs, temporary files, OS & editors
+*.log
+*.tmp
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

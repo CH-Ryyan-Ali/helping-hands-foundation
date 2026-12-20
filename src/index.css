@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+@theme {
+  --color-maroon: hsl(var(--maroon));
+  --color-maroon-deep: hsl(var(--maroon-deep));
+  --color-maroon-soft: hsl(var(--maroon-soft));
+  --color-gold: hsl(var(--gold));
+  --color-gold-soft: hsl(var(--gold-soft));
+  --color-bone: hsl(var(--bone));
+  --color-ink: hsl(var(--ink));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --font-heading: var(--font-heading);
+  --font-body: var(--font-body);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+}
+
+:root {
+  --background: 0 0% 100%;
+  --foreground: 215 28% 17%;
+  --card: 0 0% 100%;
+  --card-foreground: 215 28% 17%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 215 28% 17%;
+  --primary: 353 63% 29%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 45 29% 97%;
+  --secondary-foreground: 215 28% 17%;
+  --muted: 45 22% 96%;
+  --muted-foreground: 215 14% 45%;
+  --accent: 42 57% 50%;
+  --accent-foreground: 215 28% 17%;
+  --destructive: 0 72% 45%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 215 15% 90%;
+  --input: 215 15% 90%;
+  --ring: 353 63% 29%;
+  --radius: 0.75rem;
+  --maroon: 353 63% 29%;
+  --maroon-deep: 355 66% 22%;
+  --maroon-soft: 353 45% 96%;
+  --gold: 42 57% 50%;
+  --gold-bright: 43 85% 75%;
+  --gold-soft: 42 60% 95%;
+  --bone: 45 29% 97%;
+  --ink: 215 28% 17%;
+  --font-heading: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+* {
+  border-color: hsl(var(--border));
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizelegibility;
+  scroll-padding-top: 6.5rem;
+  overflow-x: clip;
+}
+
+body {
+  background-color: hsl(var(--background));
+  font-family: var(--font-body);
+  color: hsl(var(--foreground));
+  overflow-x: clip;
+}
+
+::selection {
+  background: hsl(var(--maroon));
+  color: #ffffff;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: hsl(var(--bone));
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--gold));
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--maroon));
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
