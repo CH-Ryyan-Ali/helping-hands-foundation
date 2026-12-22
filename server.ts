@@ -3,7 +3,6 @@ import path from 'path';
 import fs from 'fs';
 import dotenv from 'dotenv';
 import { getRequestListener } from '@hono/node-server';
-import { createServer as createViteServer } from 'vite';
 import { apiApp, registerNodeVerifiedClientIp } from './server/app.ts';
 import { assertProductionAuthConfig } from './server/auth.ts';
 import { assertProductionStorageConfig, getRepository } from './server/repository.ts';
@@ -153,6 +152,7 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

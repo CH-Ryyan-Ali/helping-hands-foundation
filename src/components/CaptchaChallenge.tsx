@@ -11,6 +11,7 @@ export interface CaptchaSubmission {
 interface CaptchaEndpointResponse {
   provider: 'turnstile' | 'recaptcha' | 'builtin';
   siteKey?: string;
+  recaptchaVersion?: 'v2' | 'v3';
   challengeToken?: string;
   imageDataUri?: string;
   expiresInSeconds?: number;
@@ -42,6 +43,7 @@ declare global {
           'error-callback'?: () => void;
         },
       ) => number;
+      execute?: (siteKey: string, options: { action: string }) => Promise<string>;
       reset?: (widgetId: number) => void;
     };
   }
@@ -101,6 +103,7 @@ export function CaptchaChallenge({ refreshKey, onChange }: CaptchaChallengeProps
   const [loadError, setLoadError] = useState('');
   const [challenge, setChallenge] = useState<CaptchaEndpointResponse | null>(null);
   const [answer, setAnswer] = useState('');
+  const [v3Status, setV3Status] = useState<'idle' | 'verifying' | 'ready' | 'error'>('idle');
   const [localRefresh, setLocalRefresh] = useState(0);
   const widgetRef = useRef<HTMLDivElement | null>(null);
   const turnstileIdRef = useRef<string | null>(null);
@@ -114,6 +117,7 @@ export function CaptchaChallenge({ refreshKey, onChange }: CaptchaChallengeProps
     setLoading(true);
     setLoadError('');
     setAnswer('');
+    setV3Status('idle');
     onChangeRef.current({});
 
     apiFetch<CaptchaEndpointResponse>('/api/auth/captcha')
@@ -135,11 +139,83 @@ export function CaptchaChallenge({ refreshKey, onChange }: CaptchaChallengeProps
   }, [refreshKey, localRefresh]);
 
   useEffect(() => {
-    if (!challenge || !widgetRef.current) return;
+    if (!challenge) return;
     if (challenge.provider !== 'turnstile' && challenge.provider !== 'recaptcha') return;
     if (!challenge.siteKey) return;
 
+    const isRecaptchaV3 =
+      challenge.provider === 'recaptcha' && challenge.recaptchaVersion !== 'v2';
+
     let cancelled = false;
+    let refreshTimer: number | null = null;
+
+    if (isRecaptchaV3) {
+      const siteKey = challenge.siteKey;
+      setV3Status('verifying');
+      setLoadError('');
+
+      const runV3Execute = () => {
+        if (cancelled || !window.grecaptcha?.execute) return;
+        window.grecaptcha.ready(() => {
+          if (cancelled || !window.grecaptcha?.execute) return;
+          window.grecaptcha
+            .execute(siteKey, { action: 'hhf_auth' })
+            .then((token) => {
+              if (cancelled) return;
+              if (!token) {
+                setV3Status('error');
+                setLoadError('Could not obtain verification token. Please click refresh.');
+                onChangeRef.current({});
+                return;
+              }
+              setV3Status('ready');
+              onChangeRef.current({ captchaToken: token });
+            })
+            .catch(() => {
+              if (cancelled) return;
+              setV3Status('error');
+              setLoadError(
+                'reCAPTCHA verification failed to initialize. Verify this domain is allowed in Google reCAPTCHA settings and click refresh.',
+              );
+              onChangeRef.current({});
+            });
+        });
+      };
+
+      loadExternalScript(
+        `https://www.google.com/recaptcha/api.js?render=${encodeURIComponent(siteKey)}`,
+      )
+        .then(() => {
+          if (cancelled) return;
+          if (!window.grecaptcha || typeof window.grecaptcha.execute !== 'function') {
+            setV3Status('error');
+            setLoadError(
+              'Could not initialize Google reCAPTCHA v3. Check your connection or ad blocker and click refresh.',
+            );
+            return;
+          }
+          runV3Execute();
+          // Refresh token before Google's 2-minute v3 token expiry
+          refreshTimer = window.setInterval(runV3Execute, 90_000);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setV3Status('error');
+            setLoadError(
+              'Could not connect to Google reCAPTCHA. Check your connection, disable ad blockers, or refresh to retry.',
+            );
+          }
+        });
+
+      return () => {
+        cancelled = true;
+        if (refreshTimer !== null) {
+          window.clearInterval(refreshTimer);
+        }
+      };
+    }
+
+    if (!widgetRef.current) return;
     const container = widgetRef.current;
     container.innerHTML = '';
 
@@ -173,12 +249,19 @@ export function CaptchaChallenge({ refreshKey, onChange }: CaptchaChallengeProps
           });
         })
         .catch(() => {
-          if (!cancelled) setLoadError('Could not load verification widget. Please refresh.');
+          if (!cancelled) {
+            setLoadError(
+              'Could not connect to Google reCAPTCHA. Check your connection, disable ad blockers, or refresh to retry.',
+            );
+          }
         });
     }
 
     return () => {
       cancelled = true;
+      if (refreshTimer !== null) {
+        window.clearInterval(refreshTimer);
+      }
       if (turnstileIdRef.current && window.turnstile?.remove) {
         try {
           window.turnstile.remove(turnstileIdRef.current);
@@ -243,6 +326,42 @@ export function CaptchaChallenge({ refreshKey, onChange }: CaptchaChallengeProps
             required
             className="h-11 w-24 rounded-xl border border-ink/15 bg-white px-3 text-center font-mono text-sm font-semibold text-ink outline-none transition focus:border-maroon/50 focus:ring-4 focus:ring-maroon/10"
           />
+        </div>
+      ) : challenge?.provider === 'recaptcha' && challenge.recaptchaVersion !== 'v2' ? (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-[12.5px] font-medium text-ink/80">
+            {v3Status === 'ready' ? (
+              <>
+                <ShieldCheck className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                <span>Verified automatically by Google reCAPTCHA v3</span>
+              </>
+            ) : (
+              <>
+                <LoaderCircle className="h-4 w-4 animate-spin text-maroon/70" />
+                <span>Verifying with Google reCAPTCHA…</span>
+              </>
+            )}
+          </div>
+          <p className="text-[11px] leading-snug text-ink/50">
+            Protected by reCAPTCHA ·{' '}
+            <a
+              href="https://policies.google.com/privacy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:text-maroon"
+            >
+              Privacy
+            </a>{' '}
+            ·{' '}
+            <a
+              href="https://policies.google.com/terms"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:text-maroon"
+            >
+              Terms
+            </a>
+          </p>
         </div>
       ) : (
         <div ref={widgetRef} className="min-h-[65px]" />

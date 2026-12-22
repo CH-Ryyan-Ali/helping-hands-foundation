@@ -3,10 +3,15 @@ import { getSessionSecret } from './auth.ts';
 import { getRepository } from './repository.ts';
 
 export type CaptchaProvider = 'turnstile' | 'recaptcha' | 'builtin';
+export type RecaptchaVersion = 'v2' | 'v3';
+
+export const RECAPTCHA_AUTH_ACTION = 'hhf_auth';
+const DEFAULT_RECAPTCHA_MIN_SCORE = 0.5;
 
 export interface PublicCaptchaConfig {
   provider: CaptchaProvider;
   siteKey?: string;
+  recaptchaVersion?: RecaptchaVersion;
 }
 
 export interface BuiltinCaptchaChallenge {
@@ -38,13 +43,30 @@ export function getCaptchaProvider(): CaptchaProvider {
   return 'builtin';
 }
 
+export function getRecaptchaVersion(): RecaptchaVersion {
+  const configured = readEnv('RECAPTCHA_VERSION').toLowerCase();
+  return configured === 'v2' ? 'v2' : 'v3';
+}
+
+function getRecaptchaMinScore(): number {
+  const raw = readEnv('RECAPTCHA_MIN_SCORE');
+  if (!raw) return DEFAULT_RECAPTCHA_MIN_SCORE;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return DEFAULT_RECAPTCHA_MIN_SCORE;
+  return Math.min(0.9, Math.max(0.1, parsed));
+}
+
 export function getPublicCaptchaConfig(): PublicCaptchaConfig {
   const provider = getCaptchaProvider();
   if (provider === 'turnstile') {
     return { provider, siteKey: readEnv('TURNSTILE_SITE_KEY') };
   }
   if (provider === 'recaptcha') {
-    return { provider, siteKey: readEnv('RECAPTCHA_SITE_KEY') };
+    return {
+      provider,
+      siteKey: readEnv('RECAPTCHA_SITE_KEY'),
+      recaptchaVersion: getRecaptchaVersion(),
+    };
   }
   return { provider: 'builtin' };
 }
@@ -324,7 +346,13 @@ async function verifyRecaptcha(token: string, ip: string): Promise<CaptchaVerifi
         error: 'Security verification could not be completed. Please try again.',
       };
     }
-    const data = (await res.json().catch(() => null)) as { success?: boolean } | null;
+    const data = (await res.json().catch(() => null)) as {
+      success?: boolean;
+      score?: number;
+      action?: string;
+      hostname?: string;
+      'error-codes'?: string[];
+    } | null;
     if (!data?.success) {
       return {
         valid: false,
@@ -332,6 +360,27 @@ async function verifyRecaptcha(token: string, ip: string): Promise<CaptchaVerifi
         error: 'Security verification failed. Please complete the check again.',
       };
     }
+
+    // reCAPTCHA v3 returns a numeric score (0.0–1.0) and action; enforce both when present.
+    // v2 responses omit score and continue using data.success validation unchanged.
+    if (typeof data.score === 'number') {
+      const minScore = getRecaptchaMinScore();
+      if (data.action !== RECAPTCHA_AUTH_ACTION) {
+        return {
+          valid: false,
+          provider: 'recaptcha',
+          error: 'Security verification action mismatch. Please refresh and try again.',
+        };
+      }
+      if (!Number.isFinite(data.score) || data.score < minScore) {
+        return {
+          valid: false,
+          provider: 'recaptcha',
+          error: 'Security verification score was too low. Please try again in a moment.',
+        };
+      }
+    }
+
     return { valid: true, provider: 'recaptcha' };
   } catch {
     return {
