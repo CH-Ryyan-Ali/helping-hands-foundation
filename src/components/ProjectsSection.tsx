@@ -92,7 +92,7 @@ function ProjectDialog({
 
   const clearAutoAdvanceTimer = useCallback(() => {
     if (autoAdvanceTimerRef.current !== null) {
-      window.clearTimeout(autoAdvanceTimerRef.current);
+      window.clearInterval(autoAdvanceTimerRef.current);
       autoAdvanceTimerRef.current = null;
     }
   }, []);
@@ -124,7 +124,7 @@ function ProjectDialog({
     setActiveIndex((prev) => (prev + 1) % images.length);
   }, [images.length, stopAutoAdvance]);
 
-  // Reset gallery index and schedule a subtle one-time auto-advance (~1.2s) when a multi-image modal opens
+  // Reset gallery index and start continuous 3s looping slideshow when a multi-image modal opens
   useEffect(() => {
     clearAutoAdvanceTimer();
     if (!project) {
@@ -138,23 +138,32 @@ function ProjectDialog({
 
     if (images.length <= 1) return;
 
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReducedMotion) return;
+    const motionQuery =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    if (motionQuery?.matches) return;
 
-    autoAdvanceTimerRef.current = window.setTimeout(() => {
-      autoAdvanceTimerRef.current = null;
-      if (autoAdvanceStoppedRef.current) return;
-      autoAdvanceStoppedRef.current = true;
-      setActiveIndex(1);
-    }, 1200);
+    const onMotionChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        stopAutoAdvance();
+      }
+    };
+    motionQuery?.addEventListener?.('change', onMotionChange);
+
+    autoAdvanceTimerRef.current = window.setInterval(() => {
+      if (autoAdvanceStoppedRef.current) {
+        clearAutoAdvanceTimer();
+        return;
+      }
+      setActiveIndex((prev) => (prev + 1) % images.length);
+    }, 3000);
 
     return () => {
+      motionQuery?.removeEventListener?.('change', onMotionChange);
       clearAutoAdvanceTimer();
     };
-  }, [project, images.length, clearAutoAdvanceTimer]);
+  }, [project, images.length, clearAutoAdvanceTimer, stopAutoAdvance]);
 
   useEffect(() => {
     if (!project) return;
