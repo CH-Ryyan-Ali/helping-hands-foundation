@@ -17,6 +17,7 @@ import type {
   TeamMember,
   VolunteerRecord,
 } from '../src/types.ts';
+import { normalizeProjectGallery } from '../src/lib/projectGallery.ts';
 
 export function computeBackupChecksum(payloadData: unknown): string {
   const normalized = JSON.parse(JSON.stringify(payloadData));
@@ -376,23 +377,33 @@ export async function restoreBackupPayload(params: {
   const projects: ProjectItem[] = (d.projects as Record<string, unknown>[])
     .filter((p) => p && typeof p === 'object')
     .slice(0, 200)
-    .map((p, idx) => ({
-      id: sanitizeBackupStr(p.id, 80, crypto.randomUUID()),
-      title: sanitizeBackupStr(p.title, 200, 'Project'),
-      category: sanitizeBackupStr(p.category, 80, 'Community Support'),
-      status: sanitizeBackupStr(p.status, 60, 'Ongoing'),
-      location: sanitizeBackupStr(p.location, 120),
-      period: sanitizeBackupStr(p.period, 80),
-      summary: sanitizeBackupStr(p.summary, 600),
-      description: sanitizeBackupStr(p.description, 4000),
-      image_url: remapUrl(typeof p.image_url === 'string' ? p.image_url : '', mediaRemap),
-      funded:
-        p.funded === null || p.funded === undefined || p.funded === ''
-          ? null
-          : Math.max(0, Math.min(100, Number(p.funded) || 0)),
-      display_order: Number.isFinite(Number(p.display_order)) ? Number(p.display_order) : idx,
-      active: p.active !== false,
-    }));
+    .map((p, idx) => {
+      const cover = remapUrl(typeof p.image_url === 'string' ? p.image_url : '', mediaRemap);
+      const rawGallery = Array.isArray(p.gallery_images)
+        ? p.gallery_images.map((g) => remapUrl(typeof g === 'string' ? g : '', mediaRemap))
+        : undefined;
+      const gallery = normalizeProjectGallery(cover, rawGallery, {
+        promoteUnknownCover: true,
+      });
+      return {
+        id: sanitizeBackupStr(p.id, 80, crypto.randomUUID()),
+        title: sanitizeBackupStr(p.title, 200, 'Project'),
+        category: sanitizeBackupStr(p.category, 80, 'Community Support'),
+        status: sanitizeBackupStr(p.status, 60, 'Ongoing'),
+        location: sanitizeBackupStr(p.location, 120),
+        period: sanitizeBackupStr(p.period, 80),
+        summary: sanitizeBackupStr(p.summary, 600),
+        description: sanitizeBackupStr(p.description, 4000),
+        image_url: gallery.image_url,
+        gallery_images: gallery.gallery_images,
+        funded:
+          p.funded === null || p.funded === undefined || p.funded === ''
+            ? null
+            : Math.max(0, Math.min(100, Number(p.funded) || 0)),
+        display_order: Number.isFinite(Number(p.display_order)) ? Number(p.display_order) : idx,
+        active: p.active !== false,
+      };
+    });
 
   const team: TeamMember[] = (d.team as Record<string, unknown>[])
     .filter((t) => t && typeof t === 'object')

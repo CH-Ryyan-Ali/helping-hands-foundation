@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, ArrowUpRight, MapPin, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, MapPin, X } from 'lucide-react';
 import { OptimizedImage } from './OptimizedImage';
 import { SectionHeading } from './SectionHeading';
+import { getProjectGalleryImages } from '../lib/projectGallery';
 import type { ProjectItem } from '../types';
 
 function ProjectCard({
@@ -11,12 +12,14 @@ function ProjectCard({
   project: ProjectItem;
   onOpen: () => void;
 }) {
+  const coverImage = getProjectGalleryImages(project)[0] || '';
+
   return (
     <article className="group flex flex-col overflow-hidden rounded-2xl border border-ink/8 bg-white transition duration-300 hover:-translate-y-1 hover:border-maroon/25 hover:shadow-[0_30px_60px_-38px_rgba(122,28,36,0.5)]">
       <div className="relative aspect-[16/10] overflow-hidden bg-bone">
-        {project.image_url ? (
+        {coverImage ? (
           <OptimizedImage
-            src={project.image_url}
+            src={coverImage}
             alt={`${project.title} — Helping Hands Foundation initiative`}
             loading="lazy"
             decoding="async"
@@ -77,17 +80,103 @@ function ProjectDialog({
   project: ProjectItem | null;
   onClose: () => void;
 }) {
+  const images = useMemo(() => {
+    if (!project) return [];
+    return getProjectGalleryImages(project);
+  }, [project]);
+
+  const hasMultipleImages = images.length > 1;
+  const [activeIndex, setActiveIndex] = useState(0);
+  const autoAdvanceTimerRef = useRef<number | null>(null);
+  const autoAdvanceStoppedRef = useRef(false);
+
+  const clearAutoAdvanceTimer = useCallback(() => {
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+  }, []);
+
+  const stopAutoAdvance = useCallback(() => {
+    autoAdvanceStoppedRef.current = true;
+    clearAutoAdvanceTimer();
+  }, [clearAutoAdvanceTimer]);
+
+  const goToSlide = useCallback(
+    (nextIndex: number) => {
+      if (images.length <= 1) return;
+      stopAutoAdvance();
+      const wrapped = ((nextIndex % images.length) + images.length) % images.length;
+      setActiveIndex(wrapped);
+    },
+    [images.length, stopAutoAdvance],
+  );
+
+  const handlePrev = useCallback(() => {
+    if (images.length <= 1) return;
+    stopAutoAdvance();
+    setActiveIndex((prev) => (prev - 1 + images.length) % images.length);
+  }, [images.length, stopAutoAdvance]);
+
+  const handleNext = useCallback(() => {
+    if (images.length <= 1) return;
+    stopAutoAdvance();
+    setActiveIndex((prev) => (prev + 1) % images.length);
+  }, [images.length, stopAutoAdvance]);
+
+  // Reset gallery index and schedule a subtle one-time auto-advance (~1.2s) when a multi-image modal opens
+  useEffect(() => {
+    clearAutoAdvanceTimer();
+    if (!project) {
+      setActiveIndex(0);
+      autoAdvanceStoppedRef.current = false;
+      return;
+    }
+
+    setActiveIndex(0);
+    autoAdvanceStoppedRef.current = false;
+
+    if (images.length <= 1) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) return;
+
+    autoAdvanceTimerRef.current = window.setTimeout(() => {
+      autoAdvanceTimerRef.current = null;
+      if (autoAdvanceStoppedRef.current) return;
+      autoAdvanceStoppedRef.current = true;
+      setActiveIndex(1);
+    }, 1200);
+
+    return () => {
+      clearAutoAdvanceTimer();
+    };
+  }, [project, images.length, clearAutoAdvanceTimer]);
+
   useEffect(() => {
     if (!project) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        clearAutoAdvanceTimer();
+        onClose();
+      } else if (hasMultipleImages && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handlePrev();
+      } else if (hasMultipleImages && e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleNext();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [project, onClose]);
+  }, [project, hasMultipleImages, onClose, handlePrev, handleNext, clearAutoAdvanceTimer]);
 
   if (!project) return null;
   const funded = typeof project.funded === 'number' ? project.funded : null;
+  const safeIndex = images.length > 0 ? Math.min(activeIndex, images.length - 1) : 0;
 
   return (
     <div
@@ -95,7 +184,10 @@ function ProjectDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby="project-dialog-title"
-      onClick={onClose}
+      onClick={() => {
+        clearAutoAdvanceTimer();
+        onClose();
+      }}
     >
       <div
         className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white shadow-2xl"
@@ -103,26 +195,77 @@ function ProjectDialog({
       >
         <button
           type="button"
-          onClick={onClose}
+          onClick={() => {
+            clearAutoAdvanceTimer();
+            onClose();
+          }}
           aria-label="Close project details"
-          className="absolute right-4 top-4 z-10 grid h-9 w-9 place-items-center rounded-full bg-white/90 text-ink shadow transition hover:bg-white hover:text-maroon"
+          className="absolute right-4 top-4 z-20 grid h-9 w-9 place-items-center rounded-full bg-white/90 text-ink shadow transition hover:bg-white hover:text-maroon"
         >
           <X className="h-4 w-4" />
         </button>
 
         <div className="relative aspect-[16/9] w-full overflow-hidden bg-bone">
-          {project.image_url && (
-            <OptimizedImage
-              src={project.image_url}
-              alt={project.title}
-              loading="eager"
-              decoding="async"
-              sizes="(max-width: 768px) 95vw, 768px"
-              className="h-full w-full object-cover"
-            />
+          {images.length > 0 && (
+            <div className="relative h-full w-full" aria-live="polite">
+              {images.map((src, idx) => {
+                const isActive = idx === safeIndex;
+                return (
+                  <div
+                    key={`${project.id}-slide-${idx}-${src}`}
+                    aria-hidden={!isActive}
+                    className={`absolute inset-0 transition-opacity duration-500 ease-out motion-reduce:transition-none ${
+                      isActive ? 'z-0 opacity-100' : 'pointer-events-none z-0 opacity-0'
+                    }`}
+                  >
+                    <OptimizedImage
+                      src={src}
+                      alt={
+                        hasMultipleImages
+                          ? `${project.title} — image ${idx + 1} of ${images.length}`
+                          : project.title
+                      }
+                      loading={idx <= 1 ? 'eager' : 'lazy'}
+                      decoding="async"
+                      sizes="(max-width: 768px) 95vw, 768px"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                );
+              })}
+            </div>
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-ink/85 via-ink/20 to-transparent" />
-          <div className="absolute inset-x-5 bottom-5">
+
+          <div className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-t from-ink/85 via-ink/20 to-transparent" />
+
+          {hasMultipleImages && (
+            <>
+              <span
+                className="pointer-events-none absolute left-4 top-4 z-20 rounded-full bg-black/55 px-3 py-1 text-[11px] font-semibold tracking-[0.08em] text-white tabular-nums backdrop-blur-sm"
+                aria-label={`Image ${safeIndex + 1} of ${images.length}`}
+              >
+                {safeIndex + 1} / {images.length}
+              </span>
+              <button
+                type="button"
+                onClick={handlePrev}
+                aria-label="Previous image"
+                className="absolute left-3 top-1/2 z-20 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-black/45 text-white shadow backdrop-blur-sm transition hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:left-4 sm:h-10 sm:w-10"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleNext}
+                aria-label="Next image"
+                className="absolute right-3 top-1/2 z-20 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-black/45 text-white shadow backdrop-blur-sm transition hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:right-4 sm:h-10 sm:w-10"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </>
+          )}
+
+          <div className="pointer-events-none absolute inset-x-5 bottom-5 z-10">
             <div className="flex flex-wrap items-center gap-2">
               {project.category && (
                 <span className="rounded-full bg-white/95 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-maroon">
@@ -145,6 +288,33 @@ function ProjectDialog({
             </p>
           </div>
         </div>
+
+        {hasMultipleImages && (
+          <div
+            className="flex items-center justify-center gap-2 border-b border-ink/8 bg-bone/60 px-4 py-2.5"
+            role="tablist"
+            aria-label="Project gallery images"
+          >
+            {images.map((src, idx) => {
+              const isActive = idx === safeIndex;
+              return (
+                <button
+                  key={`${project.id}-dot-${idx}-${src}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={`Go to image ${idx + 1} of ${images.length}`}
+                  onClick={() => goToSlide(idx)}
+                  className={`h-2.5 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-maroon/50 ${
+                    isActive
+                      ? 'w-6 bg-maroon'
+                      : 'w-2.5 bg-ink/20 hover:bg-ink/40'
+                  }`}
+                />
+              );
+            })}
+          </div>
+        )}
 
         <div className="p-6 sm:p-8">
           <p className="whitespace-pre-line text-[15px] leading-[1.8] text-ink/70">
@@ -172,7 +342,10 @@ function ProjectDialog({
             </p>
             <a
               href="#contact"
-              onClick={onClose}
+              onClick={() => {
+                clearAutoAdvanceTimer();
+                onClose();
+              }}
               className="inline-flex items-center justify-center gap-2 rounded-full bg-maroon px-5 py-3 text-sm font-semibold text-white transition hover:bg-maroon-deep"
             >
               Support this initiative

@@ -8,6 +8,22 @@
 
 [functions]
   node_bundler = "esbuild"
+  external_node_modules = ["pg-native"]
+  ignored_node_modules = [
+    "lightningcss",
+    "lightningcss-linux-x64-gnu",
+    "lightningcss-linux-x64-musl",
+    "lightningcss-linux-arm64-gnu",
+    "lightningcss-linux-arm64-musl",
+    "vite",
+    "@tailwindcss/vite",
+    "@tailwindcss/oxide",
+    "@tailwindcss/node",
+    "tailwindcss",
+    "@vitejs/plugin-react",
+    "esbuild",
+    "rolldown",
+  ]
 
 [[redirects]]
   from = "/api/*"

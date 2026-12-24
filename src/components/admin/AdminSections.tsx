@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   Clock3,
   Download,
@@ -10,6 +12,7 @@ import {
   Plus,
   Save,
   Search,
+  Star,
   Trash2,
   Upload,
   X,
@@ -21,6 +24,10 @@ import { VolunteerPhoto } from '../VolunteerPhoto';
 import { escapeCsvCell } from './AdminOperationsTabs';
 import { useApp } from '../../context/AppContext';
 import { apiFetch, uploadImageFile } from '../../lib/api';
+import {
+  getProjectGalleryImages,
+  MAX_PROJECT_GALLERY_IMAGES,
+} from '../../lib/projectGallery';
 import { Link } from '../../lib/router';
 import { computeThemeVars } from '../../lib/theme';
 import type {
@@ -1290,6 +1297,10 @@ function ProjectModal({
   onSaved: () => Promise<void>;
 }) {
   const { toast } = useApp();
+  const initialGallery = useMemo(
+    () => getProjectGalleryImages(project),
+    [project],
+  );
   const [form, setForm] = useState({
     title: project.title || '',
     category: project.category || 'Community Support',
@@ -1298,14 +1309,112 @@ function ProjectModal({
     period: project.period || '',
     summary: project.summary || '',
     description: project.description || '',
-    image_url: project.image_url || '',
+    image_url: initialGallery[0] || '',
+    gallery_images: initialGallery,
     funded: project.funded != null ? String(project.funded) : '0',
     display_order: String(project.display_order ?? 0),
     active: project.active !== false,
   });
-  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(
+    null,
+  );
+  const uploading = uploadProgress !== null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const updateGallery = (updater: (prev: string[]) => string[]) => {
+    setForm((p) => {
+      const nextGallery = updater(p.gallery_images);
+      return {
+        ...p,
+        gallery_images: nextGallery,
+        image_url: nextGallery[0] || '',
+      };
+    });
+  };
+
+  const handleMoveImage = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    updateGallery((prev) => {
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const handleSetCover = (index: number) => {
+    if (index <= 0) return;
+    updateGallery((prev) => {
+      if (index >= prev.length) return prev;
+      const selected = prev[index];
+      return [selected, ...prev.slice(0, index), ...prev.slice(index + 1)];
+    });
+    toast.success('Cover image updated — click Save to publish');
+  };
+
+  const handleRemoveImage = (index: number) => {
+    updateGallery((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleUploadFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    const remainingSlots = MAX_PROJECT_GALLERY_IMAGES - form.gallery_images.length;
+    if (remainingSlots <= 0) {
+      const msg = `You can add up to ${MAX_PROJECT_GALLERY_IMAGES} images per project.`;
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    const toUpload = files.slice(0, remainingSlots);
+    const skippedCount = files.length - toUpload.length;
+    const failures: string[] = [];
+    let uploadedCount = 0;
+    setError('');
+
+    for (let i = 0; i < toUpload.length; i++) {
+      const file = toUpload[i];
+      setUploadProgress({ current: i + 1, total: toUpload.length });
+      try {
+        const url = await uploadImageFile(file, 'public', { maxDimension: 1600 });
+        updateGallery((prev) =>
+          prev.includes(url) || prev.length >= MAX_PROJECT_GALLERY_IMAGES ? prev : [...prev, url],
+        );
+        uploadedCount += 1;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'Upload failed.';
+        failures.push(`${file.name}: ${reason}`);
+      }
+    }
+
+    setUploadProgress(null);
+
+    if (uploadedCount > 0) {
+      toast.success(
+        uploadedCount === 1
+          ? 'Image uploaded — click Save to publish'
+          : `${uploadedCount} images uploaded — click Save to publish`,
+      );
+    }
+
+    const notices: string[] = [];
+    if (skippedCount > 0) {
+      notices.push(
+        `Skipped ${skippedCount} image${skippedCount === 1 ? '' : 's'} (maximum ${MAX_PROJECT_GALLERY_IMAGES} per project).`,
+      );
+    }
+    if (failures.length > 0) {
+      notices.push(`Could not upload: ${failures.join('; ')}`);
+    }
+    if (notices.length > 0) {
+      const combined = notices.join(' ');
+      setError(combined);
+      if (failures.length > 0) toast.error(`Failed to upload ${failures.length} image(s)`);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1316,6 +1425,8 @@ function ProjectModal({
       return;
     }
     const parsedFunded = form.funded.trim() === '' ? 0 : Math.min(100, Math.max(0, Number(form.funded) || 0));
+    const syncedGallery = form.gallery_images.filter(Boolean);
+    const syncedCover = syncedGallery[0] || '';
     setSaving(true);
     try {
       await apiFetch('/api/admin/projects', {
@@ -1324,6 +1435,8 @@ function ProjectModal({
           id: project.id,
           ...form,
           title: form.title.trim(),
+          image_url: syncedCover,
+          gallery_images: syncedGallery,
           funded: parsedFunded,
           display_order: Number(form.display_order) || 0,
         }),
@@ -1345,6 +1458,8 @@ function ProjectModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  const atGalleryLimit = form.gallery_images.length >= MAX_PROJECT_GALLERY_IMAGES;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
@@ -1353,7 +1468,7 @@ function ProjectModal({
       onClick={onClose}
     >
       <div
-        className="relative max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
+        className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -1369,53 +1484,128 @@ function ProjectModal({
         </h3>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-          <div className="flex items-center gap-3">
-            <div className="h-16 w-24 shrink-0 overflow-hidden rounded-xl border border-ink/10 bg-bone">
-              {form.image_url ? (
-                <OptimizedImage
-                  src={form.image_url}
-                  alt="Project"
-                  loading="lazy"
-                  sizes="96px"
-                  className="h-full w-full object-cover"
+          <div className="rounded-2xl border border-ink/10 bg-bone/40 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className={LABEL_CLASS}>Project gallery</p>
+                <p className="mt-0.5 text-[11.5px] text-ink/50">
+                  First image is the cover shown on project cards ({form.gallery_images.length}/
+                  {MAX_PROJECT_GALLERY_IMAGES}).
+                </p>
+              </div>
+              <label
+                className={`inline-flex items-center gap-2 rounded-full border border-ink/12 bg-white px-3.5 py-2 text-[12px] font-semibold transition ${
+                  uploading || atGalleryLimit
+                    ? 'cursor-not-allowed opacity-60 text-ink/45'
+                    : 'cursor-pointer text-ink/70 hover:border-maroon/40 hover:text-maroon'
+                }`}
+              >
+                {uploading ? (
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                {uploadProgress
+                  ? `Uploading ${uploadProgress.current}/${uploadProgress.total}…`
+                  : form.gallery_images.length > 0
+                    ? 'Add images'
+                    : 'Upload images'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={uploading || atGalleryLimit}
+                  onChange={async (e) => {
+                    const selected = e.target.files;
+                    await handleUploadFiles(selected);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
                 />
-              ) : (
-                <div className="grid h-full w-full place-items-center text-ink/25">
-                  <ImageIcon className="h-4 w-4" />
-                </div>
-              )}
+              </label>
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-ink/12 px-4 py-2 text-[12.5px] font-semibold text-ink/65 transition hover:border-maroon/40 hover:text-maroon">
-              {uploading ? (
-                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Upload className="h-3.5 w-3.5" />
-              )}
-              {uploading ? 'Uploading…' : form.image_url ? 'Replace image' : 'Upload image'}
-              <input
-                type="file"
-                accept="image/*"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (!file) return;
-                  setUploading(true);
-                  setError('');
-                  try {
-                    const url = await uploadImageFile(file, 'public', { maxDimension: 1600 });
-                    setForm((p) => ({ ...p, image_url: url }));
-                    toast.success('Image uploaded — click Save to publish');
-                  } catch (err) {
-                    const msg = err instanceof Error ? err.message : 'Could not upload that image.';
-                    setError(msg);
-                    toast.error(msg);
-                  } finally {
-                    setUploading(false);
-                  }
-                }}
-                className="hidden"
-              />
-            </label>
+
+            {form.gallery_images.length === 0 ? (
+              <div className="mt-3 flex h-20 items-center justify-center gap-2 rounded-xl border border-dashed border-ink/15 bg-white text-[12px] text-ink/40">
+                <ImageIcon className="h-4 w-4" />
+                No images uploaded yet
+              </div>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {form.gallery_images.map((imgUrl, idx) => {
+                  const isCover = idx === 0;
+                  return (
+                    <li
+                      key={`${imgUrl}-${idx}`}
+                      className="flex items-center gap-3 rounded-xl border border-ink/8 bg-white p-2"
+                    >
+                      <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-lg border border-ink/10 bg-bone">
+                        <OptimizedImage
+                          src={imgUrl}
+                          alt={`Project image ${idx + 1}`}
+                          loading="lazy"
+                          sizes="80px"
+                          className="h-full w-full object-cover"
+                        />
+                        {isCover && (
+                          <span className="absolute left-1 top-1 rounded-full bg-gold px-1.5 py-0.5 text-[8.5px] font-bold uppercase tracking-[0.08em] text-[#3b2a05]">
+                            Cover
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[12px] font-semibold text-ink">
+                          {isCover ? 'Cover image' : `Image ${idx + 1}`}
+                        </p>
+                        {!isCover && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetCover(idx)}
+                            className="mt-1 inline-flex items-center gap-1 rounded-full border border-ink/12 px-2.5 py-0.5 text-[10.5px] font-semibold text-ink/60 transition hover:border-gold hover:bg-gold/15 hover:text-[#3b2a05]"
+                          >
+                            <Star className="h-3 w-3" />
+                            Set as cover
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleMoveImage(idx, -1)}
+                          disabled={idx === 0}
+                          aria-label={`Move image ${idx + 1} up`}
+                          title="Move up"
+                          className="grid h-8 w-8 place-items-center rounded-full border border-ink/12 text-ink/55 transition hover:border-maroon/35 hover:text-maroon disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveImage(idx, 1)}
+                          disabled={idx === form.gallery_images.length - 1}
+                          aria-label={`Move image ${idx + 1} down`}
+                          title="Move down"
+                          className="grid h-8 w-8 place-items-center rounded-full border border-ink/12 text-ink/55 transition hover:border-maroon/35 hover:text-maroon disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveImage(idx)}
+                          aria-label={`Remove image ${idx + 1}`}
+                          title="Remove image"
+                          className="grid h-8 w-8 place-items-center rounded-full border border-ink/12 text-ink/55 transition hover:border-red-300 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
 
           <div>
@@ -1625,7 +1815,9 @@ export function ProjectsTab({
             No projects yet. Add the first one.
           </p>
         ) : (
-          projects.map((proj) => (
+          projects.map((proj) => {
+            const galleryCount = getProjectGalleryImages(proj).length;
+            return (
             <article
               key={proj.id}
               className="flex items-center gap-3 rounded-2xl border border-ink/8 bg-white p-3 sm:p-4"
@@ -1663,6 +1855,7 @@ export function ProjectsTab({
                 <p className="truncate text-[12px] text-maroon">{proj.category || '—'}</p>
                 <p className="text-[10.5px] text-ink/35">
                   {proj.location || '—'} · order {proj.display_order}
+                  {galleryCount > 1 ? ` · ${galleryCount} photos` : ''}
                 </p>
               </div>
               <div className="flex shrink-0 gap-1.5">
@@ -1689,7 +1882,8 @@ export function ProjectsTab({
                 </button>
               </div>
             </article>
-          ))
+            );
+          })
         )}
       </div>
 

@@ -5,21 +5,52 @@
 
 import { Component, Suspense, lazy, type ErrorInfo, type ReactNode } from 'react';
 import { LoaderCircle } from 'lucide-react';
-import { AppProvider } from './context/AppContext';
+import { AppProvider, useApp } from './context/AppContext';
 import { RouterProvider, useRouter } from './lib/router';
 import { usePageMeta } from './lib/seo';
 import { HomePage } from './pages/HomePage';
-import { DonatePage } from './pages/DonatePage';
-import { JoinPage } from './pages/JoinPage';
-import { LoginPage, RegisterPage } from './pages/LoginPage';
-import { PortalPage } from './pages/PortalPage';
-import { CookieSettingsModal, PrivacyPage, TermsPage } from './pages/LegalPages';
-import { NotFoundPage } from './pages/NotFoundPage';
 
+const DonatePage = lazy(() =>
+  import('./pages/DonatePage').then((mod) => ({ default: mod.DonatePage })),
+);
+const JoinPage = lazy(() =>
+  import('./pages/JoinPage').then((mod) => ({ default: mod.JoinPage })),
+);
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage').then((mod) => ({ default: mod.LoginPage })),
+);
+const RegisterPage = lazy(() =>
+  import('./pages/LoginPage').then((mod) => ({ default: mod.RegisterPage })),
+);
+const PortalPage = lazy(() =>
+  import('./pages/PortalPage').then((mod) => ({ default: mod.PortalPage })),
+);
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const VerifyPage = lazy(() =>
   import('./pages/VerifyPage').then((mod) => ({ default: mod.VerifyPage })),
 );
+const PrivacyPage = lazy(() =>
+  import('./pages/LegalPages').then((mod) => ({ default: mod.PrivacyPage })),
+);
+const TermsPage = lazy(() =>
+  import('./pages/LegalPages').then((mod) => ({ default: mod.TermsPage })),
+);
+const CookieSettingsModal = lazy(() =>
+  import('./pages/LegalPages').then((mod) => ({ default: mod.CookieSettingsModal })),
+);
+const NotFoundPage = lazy(() =>
+  import('./pages/NotFoundPage').then((mod) => ({ default: mod.NotFoundPage })),
+);
+
+function LazyCookieSettingsModal() {
+  const { cookieOpen } = useApp();
+  if (!cookieOpen) return null;
+  return (
+    <Suspense fallback={null}>
+      <CookieSettingsModal />
+    </Suspense>
+  );
+}
 
 class AppErrorBoundary extends Component<
   { children: ReactNode },
@@ -165,32 +196,40 @@ function RouteSwitch() {
     );
   }
 
+  let content: ReactNode;
   switch (path) {
     case '/':
       return <HomePage />;
     case '/donate':
-      return <DonatePage />;
+      content = <DonatePage />;
+      break;
     case '/join':
-      return <JoinPage />;
+      content = <JoinPage />;
+      break;
     case '/login':
-      return <LoginPage />;
+      content = <LoginPage />;
+      break;
     case '/register':
-      return <RegisterPage />;
+      content = <RegisterPage />;
+      break;
     case '/portal':
-      return <PortalPage />;
+      content = <PortalPage />;
+      break;
     case '/admin':
-      return (
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <AdminPage />
-        </Suspense>
-      );
+      content = <AdminPage />;
+      break;
     case '/privacy':
-      return <PrivacyPage />;
+      content = <PrivacyPage />;
+      break;
     case '/terms':
-      return <TermsPage />;
+      content = <TermsPage />;
+      break;
     default:
-      return <NotFoundPage />;
+      content = <NotFoundPage />;
+      break;
   }
+
+  return <Suspense fallback={<RouteLoadingFallback />}>{content}</Suspense>;
 }
 
 export default function App() {
@@ -205,7 +244,7 @@ export default function App() {
             Skip to main content
           </a>
           <RouteSwitch />
-          <CookieSettingsModal />
+          <LazyCookieSettingsModal />
         </AppProvider>
       </RouterProvider>
     </AppErrorBoundary>

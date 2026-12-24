@@ -76,6 +76,7 @@ export interface ProjectItem {
   summary: string;
   description: string;
   image_url: string;
+  gallery_images?: string[];
   funded?: number | null;
   display_order: number;
   active: boolean;

@@ -11,6 +11,7 @@ import {
 } from './defaults.ts';
 import { assertProductionMediaConfig } from './media.ts';
 import { SCHEMA_SQL } from './schemaSql.ts';
+import { normalizeProjectGallery } from '../src/lib/projectGallery.ts';
 import type {
   AdminMfaConfig,
   DatabaseState,
@@ -46,6 +47,17 @@ export function formatVolunteerId(seq: number): string {
 
 export function normalizePhoneForMatch(phone: string): string {
   return phone.replace(/[^\d]/g, '').replace(/^92(?=\d{10}$)/, '0');
+}
+
+function normalizeProjectRecord(raw: ProjectItem): ProjectItem {
+  const gallery = normalizeProjectGallery(raw.image_url, raw.gallery_images, {
+    promoteUnknownCover: true,
+  });
+  return {
+    ...raw,
+    image_url: gallery.image_url,
+    gallery_images: gallery.gallery_images,
+  };
 }
 
 export interface LockoutStatus {
@@ -363,7 +375,9 @@ export class LocalJsonRepository implements DataRepository {
       this.cache = {
         settings: { ...initial.settings, ...(parsed.settings || {}) },
         focusAreas: Array.isArray(parsed.focusAreas) ? parsed.focusAreas : initial.focusAreas,
-        projects: Array.isArray(parsed.projects) ? parsed.projects : initial.projects,
+        projects: Array.isArray(parsed.projects)
+          ? parsed.projects.map((p) => normalizeProjectRecord(p))
+          : initial.projects.map((p) => normalizeProjectRecord(p)),
         team: Array.isArray(parsed.team) ? parsed.team : initial.team,
         partners: Array.isArray(parsed.partners) ? parsed.partners : initial.partners,
         volunteers,
@@ -470,7 +484,10 @@ export class LocalJsonRepository implements DataRepository {
     return {
       settings: db.settings,
       focusAreas: db.focusAreas.filter((f) => f.active).sort((a, b) => a.display_order - b.display_order),
-      projects: db.projects.filter((p) => p.active).sort((a, b) => a.display_order - b.display_order),
+      projects: db.projects
+        .filter((p) => p.active)
+        .sort((a, b) => a.display_order - b.display_order)
+        .map((p) => normalizeProjectRecord(p)),
       team: db.team.filter((t) => t.active).sort((a, b) => a.display_order - b.display_order),
       partners: db.partners.filter((p) => p.active).sort((a, b) => a.display_order - b.display_order),
       mediaVariants,
@@ -482,7 +499,9 @@ export class LocalJsonRepository implements DataRepository {
     return {
       settings: db.settings,
       focusAreas: [...db.focusAreas].sort((a, b) => a.display_order - b.display_order),
-      projects: [...db.projects].sort((a, b) => a.display_order - b.display_order),
+      projects: [...db.projects]
+        .sort((a, b) => a.display_order - b.display_order)
+        .map((p) => normalizeProjectRecord(p)),
       team: [...db.team].sort((a, b) => a.display_order - b.display_order),
       partners: [...db.partners].sort((a, b) => a.display_order - b.display_order),
       volunteers: db.volunteers,
@@ -811,12 +830,13 @@ export class LocalJsonRepository implements DataRepository {
 
   async upsertProject(item: ProjectItem, log: Omit<ActivityLogEntry, 'id' | 'createdAt'>) {
     const db = this.read();
-    const idx = db.projects.findIndex((x) => x.id === item.id);
-    if (idx >= 0) db.projects[idx] = item;
-    else db.projects.push(item);
+    const normalized = normalizeProjectRecord(item);
+    const idx = db.projects.findIndex((x) => x.id === normalized.id);
+    if (idx >= 0) db.projects[idx] = normalized;
+    else db.projects.push(normalized);
     this.pushLog(db, log);
     this.write(db);
-    return item;
+    return normalized;
   }
 
   async deleteProject(
@@ -1450,6 +1470,14 @@ class PostgresRepository implements DataRepository {
   private pool: Pool;
   private initialized = false;
   private initPromise: Promise<void> | null = null;
+  private publicSiteCache: { data: SiteData; expiresAt: number } | null = null;
+  private publicSiteInFlight: Promise<SiteData> | null = null;
+  private static readonly PUBLIC_SITE_CACHE_TTL_MS = 60_000;
+
+  private invalidatePublicSiteCache(): void {
+    this.publicSiteCache = null;
+    this.publicSiteInFlight = null;
+  }
 
   constructor(databaseUrl: string) {
     const ssl = buildPostgresSslConfig(databaseUrl);
@@ -1551,10 +1579,11 @@ class PostgresRepository implements DataRepository {
 
       const projCount = await client.query('SELECT COUNT(*)::int AS c FROM projects');
       if (projCount.rows[0].c === 0) {
-        for (const p of DEFAULT_PROJECTS) {
+        for (const rawProject of DEFAULT_PROJECTS) {
+          const p = normalizeProjectRecord(rawProject);
           await client.query(
-            `INSERT INTO projects (id, title, category, status, location, period, summary, description, image_url, funded, display_order, active)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (id) DO NOTHING`,
+            `INSERT INTO projects (id, title, category, status, location, period, summary, description, image_url, gallery_images, funded, display_order, active)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13) ON CONFLICT (id) DO NOTHING`,
             [
               p.id,
               p.title,
@@ -1565,6 +1594,7 @@ class PostgresRepository implements DataRepository {
               p.summary,
               p.description,
               p.image_url,
+              JSON.stringify(p.gallery_images ?? []),
               p.funded ?? null,
               p.display_order,
               p.active,
@@ -1636,6 +1666,28 @@ class PostgresRepository implements DataRepository {
     };
   }
 
+  private mapProjectRow(r: Record<string, unknown>): ProjectItem {
+    const gallery = normalizeProjectGallery(r.image_url, r.gallery_images, {
+      promoteUnknownCover: true,
+    });
+    return {
+      id: String(r.id),
+      title: String(r.title || ''),
+      category: String(r.category || 'Community Support'),
+      status: String(r.status || 'Ongoing'),
+      location: String(r.location || ''),
+      period: String(r.period || ''),
+      summary: String(r.summary || ''),
+      description: String(r.description || ''),
+      image_url: gallery.image_url,
+      gallery_images: gallery.gallery_images,
+      funded:
+        r.funded === null || r.funded === undefined ? null : Number(r.funded),
+      display_order: Number(r.display_order ?? 0),
+      active: Boolean(r.active),
+    };
+  }
+
   private mapInquiryRow(r: Record<string, unknown>): ContactInquiryItem {
     return {
       id: String(r.id),
@@ -1692,25 +1744,45 @@ class PostgresRepository implements DataRepository {
   }
 
   async getPublicSiteData(): Promise<SiteData> {
-    await this.init();
-    const [stateRes, faRes, projRes, teamRes, partnerRes] = await Promise.all([
-      this.pool.query('SELECT settings FROM app_state WHERE id = 1'),
-      this.pool.query(
-        'SELECT * FROM focus_areas WHERE active = TRUE ORDER BY display_order ASC',
-      ),
-      this.pool.query('SELECT * FROM projects WHERE active = TRUE ORDER BY display_order ASC'),
-      this.pool.query(
-        'SELECT * FROM team_members WHERE active = TRUE ORDER BY display_order ASC',
-      ),
-      this.pool.query('SELECT * FROM partners WHERE active = TRUE ORDER BY display_order ASC'),
-    ]);
-    return {
-      settings: { ...DEFAULT_SETTINGS, ...(stateRes.rows[0]?.settings || {}) },
-      focusAreas: faRes.rows,
-      projects: projRes.rows,
-      team: teamRes.rows,
-      partners: partnerRes.rows,
-    };
+    const now = Date.now();
+    if (this.publicSiteCache && this.publicSiteCache.expiresAt > now) {
+      return this.publicSiteCache.data;
+    }
+    if (this.publicSiteInFlight) {
+      return this.publicSiteInFlight;
+    }
+    const req = (async (): Promise<SiteData> => {
+      await this.init();
+      const [stateRes, faRes, projRes, teamRes, partnerRes] = await Promise.all([
+        this.pool.query('SELECT settings FROM app_state WHERE id = 1'),
+        this.pool.query(
+          'SELECT * FROM focus_areas WHERE active = TRUE ORDER BY display_order ASC',
+        ),
+        this.pool.query('SELECT * FROM projects WHERE active = TRUE ORDER BY display_order ASC'),
+        this.pool.query(
+          'SELECT * FROM team_members WHERE active = TRUE ORDER BY display_order ASC',
+        ),
+        this.pool.query('SELECT * FROM partners WHERE active = TRUE ORDER BY display_order ASC'),
+      ]);
+      const data: SiteData = {
+        settings: { ...DEFAULT_SETTINGS, ...(stateRes.rows[0]?.settings || {}) },
+        focusAreas: faRes.rows,
+        projects: projRes.rows.map((r) => this.mapProjectRow(r)),
+        team: teamRes.rows,
+        partners: partnerRes.rows,
+      };
+      this.publicSiteCache = {
+        data,
+        expiresAt: Date.now() + PostgresRepository.PUBLIC_SITE_CACHE_TTL_MS,
+      };
+      return data;
+    })().finally(() => {
+      if (this.publicSiteInFlight === req) {
+        this.publicSiteInFlight = null;
+      }
+    });
+    this.publicSiteInFlight = req;
+    return req;
   }
 
   async getAdminDashboardData() {
@@ -1730,7 +1802,7 @@ class PostgresRepository implements DataRepository {
     return {
       settings: { ...DEFAULT_SETTINGS, ...(stateRes.rows[0]?.settings || {}) },
       focusAreas: faRes.rows,
-      projects: projRes.rows,
+      projects: projRes.rows.map((r) => this.mapProjectRow(r)),
       team: teamRes.rows,
       partners: partnerRes.rows,
       volunteers: volRes.rows.map((r) => this.mapVolunteerRow(r)),
@@ -1768,6 +1840,7 @@ class PostgresRepository implements DataRepository {
       );
       await this.insertActivityLog(client, log);
       await client.query('COMMIT');
+      this.invalidatePublicSiteCache();
       return settings;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
@@ -2236,6 +2309,7 @@ class PostgresRepository implements DataRepository {
       );
       await this.insertActivityLog(client, log);
       await client.query('COMMIT');
+      this.invalidatePublicSiteCache();
       return item;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
@@ -2261,6 +2335,7 @@ class PostgresRepository implements DataRepository {
       const existing = res.rows[0] as FocusArea;
       await this.insertActivityLog(client, logBuilder(existing));
       await client.query('COMMIT');
+      this.invalidatePublicSiteCache();
       return existing;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
@@ -2272,35 +2347,39 @@ class PostgresRepository implements DataRepository {
 
   async upsertProject(item: ProjectItem, log: Omit<ActivityLogEntry, 'id' | 'createdAt'>) {
     await this.init();
+    const normalized = normalizeProjectRecord(item);
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
       await client.query(
-        `INSERT INTO projects (id, title, category, status, location, period, summary, description, image_url, funded, display_order, active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        `INSERT INTO projects (id, title, category, status, location, period, summary, description, image_url, gallery_images, funded, display_order, active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13)
          ON CONFLICT (id) DO UPDATE SET
            title = EXCLUDED.title, category = EXCLUDED.category, status = EXCLUDED.status,
            location = EXCLUDED.location, period = EXCLUDED.period, summary = EXCLUDED.summary,
            description = EXCLUDED.description, image_url = EXCLUDED.image_url,
+           gallery_images = EXCLUDED.gallery_images,
            funded = EXCLUDED.funded, display_order = EXCLUDED.display_order, active = EXCLUDED.active`,
         [
-          item.id,
-          item.title,
-          item.category,
-          item.status,
-          item.location,
-          item.period,
-          item.summary,
-          item.description,
-          item.image_url,
-          item.funded ?? null,
-          item.display_order,
-          item.active,
+          normalized.id,
+          normalized.title,
+          normalized.category,
+          normalized.status,
+          normalized.location,
+          normalized.period,
+          normalized.summary,
+          normalized.description,
+          normalized.image_url,
+          JSON.stringify(normalized.gallery_images ?? []),
+          normalized.funded ?? null,
+          normalized.display_order,
+          normalized.active,
         ],
       );
       await this.insertActivityLog(client, log);
       await client.query('COMMIT');
-      return item;
+      this.invalidatePublicSiteCache();
+      return normalized;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
       throw e;
@@ -2322,9 +2401,10 @@ class PostgresRepository implements DataRepository {
         await client.query('ROLLBACK');
         return null;
       }
-      const existing = res.rows[0] as ProjectItem;
+      const existing = this.mapProjectRow(res.rows[0]);
       await this.insertActivityLog(client, logBuilder(existing));
       await client.query('COMMIT');
+      this.invalidatePublicSiteCache();
       return existing;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
@@ -2363,6 +2443,7 @@ class PostgresRepository implements DataRepository {
       );
       await this.insertActivityLog(client, log);
       await client.query('COMMIT');
+      this.invalidatePublicSiteCache();
       return item;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
@@ -2388,6 +2469,7 @@ class PostgresRepository implements DataRepository {
       const existing = res.rows[0] as TeamMember;
       await this.insertActivityLog(client, logBuilder(existing));
       await client.query('COMMIT');
+      this.invalidatePublicSiteCache();
       return existing;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
@@ -2419,6 +2501,7 @@ class PostgresRepository implements DataRepository {
       );
       await this.insertActivityLog(client, log);
       await client.query('COMMIT');
+      this.invalidatePublicSiteCache();
       return item;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
@@ -2444,6 +2527,7 @@ class PostgresRepository implements DataRepository {
       const existing = res.rows[0] as PartnerItem;
       await this.insertActivityLog(client, logBuilder(existing));
       await client.query('COMMIT');
+      this.invalidatePublicSiteCache();
       return existing;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
@@ -3150,7 +3234,7 @@ class PostgresRepository implements DataRepository {
     return {
       settings: { ...DEFAULT_SETTINGS, ...(st?.settings || {}) },
       focusAreas: faRes.rows,
-      projects: projRes.rows,
+      projects: projRes.rows.map((r) => this.mapProjectRow(r)),
       team: teamRes.rows,
       partners: partnerRes.rows,
       volunteers: volRes.rows.map((r) => this.mapVolunteerRow(r)),
@@ -3216,10 +3300,11 @@ class PostgresRepository implements DataRepository {
       }
 
       await client.query('DELETE FROM projects');
-      for (const p of input.projects) {
+      for (const rawProject of input.projects) {
+        const p = normalizeProjectRecord(rawProject);
         await client.query(
-          `INSERT INTO projects (id, title, category, status, location, period, summary, description, image_url, funded, display_order, active)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          `INSERT INTO projects (id, title, category, status, location, period, summary, description, image_url, gallery_images, funded, display_order, active)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13)`,
           [
             p.id,
             p.title,
@@ -3230,6 +3315,7 @@ class PostgresRepository implements DataRepository {
             p.summary,
             p.description,
             p.image_url,
+            JSON.stringify(p.gallery_images ?? []),
             p.funded ?? null,
             p.display_order,
             p.active,
@@ -3386,6 +3472,7 @@ class PostgresRepository implements DataRepository {
 
       await this.insertActivityLog(client, log);
       await client.query('COMMIT');
+      this.invalidatePublicSiteCache();
       return {
         counts: {
           volunteers: input.volunteers.length,

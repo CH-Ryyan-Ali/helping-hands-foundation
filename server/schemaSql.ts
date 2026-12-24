@@ -40,10 +40,12 @@ CREATE TABLE IF NOT EXISTS projects (
   summary TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
   image_url TEXT NOT NULL DEFAULT '',
+  gallery_images JSONB NOT NULL DEFAULT '[]'::jsonb,
   funded INTEGER,
   display_order INTEGER NOT NULL DEFAULT 0,
   active BOOLEAN NOT NULL DEFAULT TRUE
 );
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS gallery_images JSONB NOT NULL DEFAULT '[]'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_projects_active_order ON projects (active, display_order);
 
 CREATE TABLE IF NOT EXISTS team_members (

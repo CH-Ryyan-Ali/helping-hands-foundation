@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, setAccessToken, setOnSessionExpired } from '../lib/api';
 import type { AuthUser, SiteData } from '../types';
 
@@ -25,7 +25,7 @@ interface AppContextValue {
   siteError: string;
   user: AuthUser | null;
   loadingAuth: boolean;
-  refreshSite: (broadcast?: boolean) => Promise<void>;
+  refreshSite: (broadcast?: boolean, force?: boolean) => Promise<void>;
   refreshAuth: () => Promise<AuthUser | null>;
   setAuthUser: (user: AuthUser | null, token?: string | null) => void;
   logout: () => Promise<void>;
@@ -52,6 +52,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [cookieOpen, setCookieOpen] = useState(false);
   const initializedRef = useRef(false);
   const lastSiteFetchRef = useRef(0);
+  const inFlightSiteRef = useRef<Promise<void> | null>(null);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
   const dismissToast = useCallback((id: string) => {
@@ -105,22 +106,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshSite = useCallback(
-    async (broadcast = false) => {
-      setSiteError('');
-      try {
-        const data = await apiFetch<SiteData>('/api/site');
-        lastSiteFetchRef.current = Date.now();
-        setSiteData(data);
-        if (broadcast) {
-          notifyOtherTabs();
-        }
-      } catch (err) {
-        setSiteError(
-          err instanceof Error ? err.message : 'Could not load website content. Please try again.',
-        );
-      } finally {
-        setLoadingSite(false);
+    async (broadcast = false, force = false) => {
+      const bypassCache = broadcast || force;
+      if (!bypassCache && inFlightSiteRef.current) {
+        return inFlightSiteRef.current;
       }
+      setSiteError('');
+      let req: Promise<void> | null = null;
+      req = (async () => {
+        try {
+          const data = await apiFetch<SiteData>(
+            '/api/site',
+            bypassCache ? { cache: 'no-store' } : undefined,
+          );
+          lastSiteFetchRef.current = Date.now();
+          setSiteData(data);
+          if (broadcast) {
+            notifyOtherTabs();
+          }
+        } catch (err) {
+          setSiteError(
+            err instanceof Error ? err.message : 'Could not load website content. Please try again.',
+          );
+        } finally {
+          setLoadingSite(false);
+          if (inFlightSiteRef.current === req) {
+            inFlightSiteRef.current = null;
+          }
+        }
+      })();
+      if (!bypassCache) {
+        inFlightSiteRef.current = req;
+      }
+      return req;
     },
     [notifyOtherTabs],
   );
@@ -182,7 +200,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         channel = new BroadcastChannel(SITE_SYNC_CHANNEL);
         channel.onmessage = (evt) => {
           if (evt.data?.type === 'site-updated') {
-            void refreshSite(false);
+            void refreshSite(false, true);
           }
         };
       }
@@ -192,13 +210,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const onStorage = (evt: StorageEvent) => {
       if (evt.key === SITE_SYNC_STORAGE_KEY && evt.newValue) {
-        void refreshSite(false);
+        void refreshSite(false, true);
       }
     };
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'hidden') return;
-      if (Date.now() - lastSiteFetchRef.current > 2000) {
+      if (Date.now() - lastSiteFetchRef.current > 60_000) {
         void refreshSite(false);
       }
     };
@@ -232,27 +250,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   }, []);
 
+  const toast = useMemo(
+    () => ({
+      success: (text: string, options?: ToastOptions) => pushToast('success', text, options),
+      error: (text: string, options?: ToastOptions) => pushToast('error', text, options),
+      dismiss: dismissToast,
+    }),
+    [pushToast, dismissToast],
+  );
+
+  const contextValue = useMemo<AppContextValue>(
+    () => ({
+      siteData,
+      loadingSite,
+      siteError,
+      user,
+      loadingAuth,
+      refreshSite,
+      refreshAuth,
+      setAuthUser,
+      logout,
+      toast,
+      cookieOpen,
+      setCookieOpen,
+    }),
+    [
+      siteData,
+      loadingSite,
+      siteError,
+      user,
+      loadingAuth,
+      refreshSite,
+      refreshAuth,
+      setAuthUser,
+      logout,
+      toast,
+      cookieOpen,
+    ],
+  );
+
   return (
-    <AppContext.Provider
-      value={{
-        siteData,
-        loadingSite,
-        siteError,
-        user,
-        loadingAuth,
-        refreshSite,
-        refreshAuth,
-        setAuthUser,
-        logout,
-        toast: {
-          success: (text: string, options?: ToastOptions) => pushToast('success', text, options),
-          error: (text: string, options?: ToastOptions) => pushToast('error', text, options),
-          dismiss: dismissToast,
-        },
-        cookieOpen,
-        setCookieOpen,
-      }}
-    >
+    <AppContext.Provider value={contextValue}>
       {children}
       {toasts.length > 0 && (
         <div

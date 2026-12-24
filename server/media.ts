@@ -575,7 +575,15 @@ export async function isUrlStillReferenced(
   if (state.settings.logo_url === targetUrl) return true;
   if (state.settings.hero_image_url === targetUrl) return true;
   if (state.focusAreas.some((f) => f.image_url === targetUrl)) return true;
-  if (state.projects.some((p) => p.image_url === targetUrl)) return true;
+  if (
+    state.projects.some(
+      (p) =>
+        p.image_url === targetUrl ||
+        (Array.isArray(p.gallery_images) && p.gallery_images.includes(targetUrl)),
+    )
+  ) {
+    return true;
+  }
   if (state.team.some((t) => t.photo_url === targetUrl)) return true;
   if (state.partners.some((p) => p.logo_url === targetUrl)) return true;
   if (state.volunteers.some((v) => v.photo_url === targetUrl)) return true;

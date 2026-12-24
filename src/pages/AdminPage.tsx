@@ -1,22 +1,43 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, LoaderCircle, Lock, ShieldCheck } from 'lucide-react';
-import { PortalHeader } from './PortalPage';
-import { AdminGrowthChart } from '../components/admin/AdminGrowthChart';
-import {
-  ContentTab,
-  FocusAreasTab,
-  PartnersTab,
-  ProjectsTab,
-  TeamTab,
-  ThemeTab,
-  VolunteersTab,
-} from '../components/admin/AdminSections';
-import {
-  ActivityLogTab,
-  MessagesTab,
-  SecurityBackupTab,
-} from '../components/admin/AdminOperationsTabs';
+import { PortalHeader } from '../components/PortalHeader';
 import { BrandLogo } from '../components/BrandLogo';
+
+const AdminGrowthChart = lazy(() =>
+  import('../components/admin/AdminGrowthChart').then((m) => ({ default: m.AdminGrowthChart })),
+);
+const ThemeTab = lazy(() =>
+  import('../components/admin/AdminSections').then((m) => ({ default: m.ThemeTab })),
+);
+const ContentTab = lazy(() =>
+  import('../components/admin/AdminSections').then((m) => ({ default: m.ContentTab })),
+);
+const FocusAreasTab = lazy(() =>
+  import('../components/admin/AdminSections').then((m) => ({ default: m.FocusAreasTab })),
+);
+const ProjectsTab = lazy(() =>
+  import('../components/admin/AdminSections').then((m) => ({ default: m.ProjectsTab })),
+);
+const TeamTab = lazy(() =>
+  import('../components/admin/AdminSections').then((m) => ({ default: m.TeamTab })),
+);
+const PartnersTab = lazy(() =>
+  import('../components/admin/AdminSections').then((m) => ({ default: m.PartnersTab })),
+);
+const VolunteersTab = lazy(() =>
+  import('../components/admin/AdminSections').then((m) => ({ default: m.VolunteersTab })),
+);
+const MessagesTab = lazy(() =>
+  import('../components/admin/AdminOperationsTabs').then((m) => ({ default: m.MessagesTab })),
+);
+const ActivityLogTab = lazy(() =>
+  import('../components/admin/AdminOperationsTabs').then((m) => ({ default: m.ActivityLogTab })),
+);
+const SecurityBackupTab = lazy(() =>
+  import('../components/admin/AdminOperationsTabs').then((m) => ({
+    default: m.SecurityBackupTab,
+  })),
+);
 import {
   CaptchaChallenge,
   type CaptchaSubmission,
@@ -390,7 +411,15 @@ function AdminWorkspace() {
         </div>
       ) : !data ? null : (
         <>
-          <AdminGrowthChart volunteers={data.volunteers} settings={data.settings} />
+          <Suspense
+            fallback={
+              <div className="mt-6 flex h-[340px] items-center justify-center rounded-2xl border border-ink/8 bg-white">
+                <LoaderCircle className="h-5 w-5 animate-spin text-maroon/40" />
+              </div>
+            }
+          >
+            <AdminGrowthChart volunteers={data.volunteers} settings={data.settings} />
+          </Suspense>
           <div className="mt-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:gap-6">
             <AdminSidebar
               active={activeTab}
@@ -399,48 +428,56 @@ function AdminWorkspace() {
               unreadMessages={unreadMessages}
             />
             <div className="min-w-0 flex-1">
-              {activeTab === 'theme' && (
-                <ThemeTab settings={data.settings} onSaved={fetchAdminData} />
-              )}
-              {activeTab === 'content' && (
-                <ContentTab settings={data.settings} onSaved={fetchAdminData} />
-              )}
-              {activeTab === 'focus' && (
-                <FocusAreasTab
-                  areas={visibleFocusAreas}
-                  onChanged={fetchAdminData}
-                  onHoldDelete={(area) => holdDelete('focus', area.id, area.title)}
-                />
-              )}
-              {activeTab === 'projects' && (
-                <ProjectsTab
-                  projects={visibleProjects}
-                  onChanged={fetchAdminData}
-                  onHoldDelete={(proj) => holdDelete('project', proj.id, proj.title)}
-                />
-              )}
-              {activeTab === 'team' && (
-                <TeamTab
-                  team={visibleTeam}
-                  onChanged={fetchAdminData}
-                  onHoldDelete={(member) => holdDelete('team', member.id, member.name)}
-                />
-              )}
-              {activeTab === 'partners' && (
-                <PartnersTab partners={data.partners} onChanged={fetchAdminData} />
-              )}
-              {activeTab === 'volunteers' && (
-                <VolunteersTab volunteers={data.volunteers} onChanged={fetchAdminData} />
-              )}
-              {activeTab === 'messages' && (
-                <MessagesTab inquiries={data.inquiries} onChanged={fetchAdminData} />
-              )}
-              {activeTab === 'activity' && (
-                <ActivityLogTab logs={data.activityLogs} />
-              )}
-              {activeTab === 'security' && (
-                <SecurityBackupTab onRestored={fetchAdminData} />
-              )}
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[240px] items-center justify-center rounded-2xl border border-ink/8 bg-white">
+                    <LoaderCircle className="h-5 w-5 animate-spin text-maroon/40" />
+                  </div>
+                }
+              >
+                {activeTab === 'theme' && (
+                  <ThemeTab settings={data.settings} onSaved={fetchAdminData} />
+                )}
+                {activeTab === 'content' && (
+                  <ContentTab settings={data.settings} onSaved={fetchAdminData} />
+                )}
+                {activeTab === 'focus' && (
+                  <FocusAreasTab
+                    areas={visibleFocusAreas}
+                    onChanged={fetchAdminData}
+                    onHoldDelete={(area) => holdDelete('focus', area.id, area.title)}
+                  />
+                )}
+                {activeTab === 'projects' && (
+                  <ProjectsTab
+                    projects={visibleProjects}
+                    onChanged={fetchAdminData}
+                    onHoldDelete={(proj) => holdDelete('project', proj.id, proj.title)}
+                  />
+                )}
+                {activeTab === 'team' && (
+                  <TeamTab
+                    team={visibleTeam}
+                    onChanged={fetchAdminData}
+                    onHoldDelete={(member) => holdDelete('team', member.id, member.name)}
+                  />
+                )}
+                {activeTab === 'partners' && (
+                  <PartnersTab partners={data.partners} onChanged={fetchAdminData} />
+                )}
+                {activeTab === 'volunteers' && (
+                  <VolunteersTab volunteers={data.volunteers} onChanged={fetchAdminData} />
+                )}
+                {activeTab === 'messages' && (
+                  <MessagesTab inquiries={data.inquiries} onChanged={fetchAdminData} />
+                )}
+                {activeTab === 'activity' && (
+                  <ActivityLogTab logs={data.activityLogs} />
+                )}
+                {activeTab === 'security' && (
+                  <SecurityBackupTab onRestored={fetchAdminData} />
+                )}
+              </Suspense>
             </div>
           </div>
         </>

@@ -36,8 +36,9 @@ export function Hero({
             src={settings.hero_image_url || '/images/hero.png'}
             alt=""
             loading="eager"
+            fetchPriority="low"
             decoding="async"
-            sizes="100vw"
+            sizes="400px"
             className="h-full w-full -scale-x-100 scale-110 object-cover object-left opacity-70 blur-xl"
           />
         </div>

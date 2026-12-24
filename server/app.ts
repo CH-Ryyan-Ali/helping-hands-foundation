@@ -92,6 +92,10 @@ import type {
   TeamMember,
   VolunteerStatus,
 } from '../src/types.ts';
+import {
+  MAX_PROJECT_GALLERY_IMAGES,
+  normalizeProjectGallery,
+} from '../src/lib/projectGallery.ts';
 
 type AppVariables = {
   authUser: AuthUser | null;
@@ -526,8 +530,8 @@ export function createApiApp() {
       c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
 
-    // Never allow browsers or CDNs to cache dynamic JSON API responses
-    if (!c.req.path.startsWith('/api/media/')) {
+    // Never allow browsers or CDNs to cache dynamic/private JSON API responses (public /api/site manages its own short SWR cache + ETag)
+    if (!c.req.path.startsWith('/api/media/') && c.req.path !== '/api/site') {
       c.header('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       c.header('Pragma', 'no-cache');
       c.header('Expires', '0');
@@ -739,18 +743,63 @@ export function createApiApp() {
     });
   });
 
-  // Public site data (rate limited against automated scraping bursts)
+  // Fast bounded in-memory limiter for public read-only /api/site to avoid DB write transactions on every page load
+  const publicSiteRateBuckets = new Map<string, number[]>();
+  let publicSiteLastPrune = 0;
+  function isPublicSiteRateLimited(ip: string, maxRequests: number, windowMs: number): boolean {
+    const now = Date.now();
+    if (now - publicSiteLastPrune > windowMs || publicSiteRateBuckets.size > 5000) {
+      publicSiteLastPrune = now;
+      for (const [k, ts] of publicSiteRateBuckets) {
+        const recent = ts.filter((t) => now - t < windowMs);
+        if (recent.length === 0) publicSiteRateBuckets.delete(k);
+        else publicSiteRateBuckets.set(k, recent);
+      }
+    }
+    const existing = publicSiteRateBuckets.get(ip) || [];
+    const recent = existing.filter((t) => now - t < windowMs);
+    if (recent.length >= maxRequests) {
+      publicSiteRateBuckets.set(ip, recent);
+      return true;
+    }
+    recent.push(now);
+    publicSiteRateBuckets.set(ip, recent);
+    return false;
+  }
+
+  let cachedSiteJson: { ref: object; body: string; etag: string } | null = null;
+
+  // Public site data (rate limited against automated scraping bursts, cached safely with ETag + SWR)
   app.get('/api/site', async (c) => {
-    const repo = getRepository();
     const ip = getClientIp(c);
-    if (await repo.isRateLimited(`site:${ip}`, 180, 60 * 1000)) {
+    if (isPublicSiteRateLimited(ip, 180, 60 * 1000)) {
       c.header('Retry-After', '60');
       return c.json({ error: 'Too many requests. Please slow down.' }, 429);
     }
+    const repo = getRepository();
     const siteData = await repo.getPublicSiteData();
-    return c.json(siteData, 200, {
-      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-      Pragma: 'no-cache',
+    if (!cachedSiteJson || cachedSiteJson.ref !== siteData) {
+      const body = JSON.stringify(siteData);
+      const hash = crypto.createHash('sha1').update(body).digest('hex').slice(0, 16);
+      cachedSiteJson = { ref: siteData, body, etag: `W/"${hash}"` };
+    }
+    const ifNoneMatch = c.req.header('if-none-match');
+    if (ifNoneMatch && ifNoneMatch === cachedSiteJson.etag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: cachedSiteJson.etag,
+          'Cache-Control': 'public, max-age=15, stale-while-revalidate=60',
+        },
+      });
+    }
+    return new Response(cachedSiteJson.body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        ETag: cachedSiteJson.etag,
+        'Cache-Control': 'public, max-age=15, stale-while-revalidate=60',
+      },
     });
   });
 
@@ -3156,6 +3205,39 @@ export function createApiApp() {
         ? null
         : Math.max(0, Math.min(100, Number(b.funded)));
 
+    // Normalize gallery_images while preserving full backward compatibility:
+    // - If caller explicitly sends gallery_images array, validate/dedupe/cap and sync image_url.
+    // - If caller omits gallery_images (older client), preserve existing extra gallery images when updating cover.
+    let normalizedGallery: { image_url: string; gallery_images: string[] };
+    if (b.gallery_images !== undefined) {
+      if (!Array.isArray(b.gallery_images)) {
+        return c.json({ error: 'Project gallery must be an array of image URLs.' }, 400);
+      }
+      if (b.gallery_images.length > MAX_PROJECT_GALLERY_IMAGES) {
+        return c.json(
+          { error: `A project can have at most ${MAX_PROJECT_GALLERY_IMAGES} gallery images.` },
+          400,
+        );
+      }
+      const coverCandidate = sanitizeUrl(b.image_url);
+      normalizedGallery = normalizeProjectGallery(coverCandidate, b.gallery_images, {
+        maxItems: MAX_PROJECT_GALLERY_IMAGES,
+        promoteUnknownCover: b.gallery_images.length === 0,
+      });
+    } else {
+      const coverCandidate = sanitizeUrl(b.image_url);
+      const prevGallery = Array.isArray(prev?.gallery_images) ? prev.gallery_images : [];
+      const retainedExtras = prevGallery.filter(
+        (u) => u && u !== prev?.image_url && u !== coverCandidate,
+      );
+      normalizedGallery = coverCandidate
+        ? normalizeProjectGallery(coverCandidate, [coverCandidate, ...retainedExtras], {
+            maxItems: MAX_PROJECT_GALLERY_IMAGES,
+            promoteUnknownCover: true,
+          })
+        : { image_url: '', gallery_images: [] };
+    }
+
     const item: ProjectItem = {
       id: idParam || crypto.randomUUID(),
       title,
@@ -3165,7 +3247,8 @@ export function createApiApp() {
       period: readStr(b.period, 80),
       summary: readStr(b.summary, 600),
       description: readStr(b.description, 4000),
-      image_url: sanitizeUrl(b.image_url),
+      image_url: normalizedGallery.image_url,
+      gallery_images: normalizedGallery.gallery_images,
       funded: Number.isFinite(fundedVal as number) ? fundedVal : null,
       display_order: Number.isFinite(Number(b.display_order)) ? Number(b.display_order) : 0,
       active: b.active !== false,
@@ -3178,8 +3261,15 @@ export function createApiApp() {
       category: 'content',
       target: item.title,
     });
-    if (prev?.image_url && prev.image_url !== item.image_url) {
-      await cleanupSupersededMedia(repo, prev.image_url, item.image_url);
+
+    if (prev) {
+      const nextUrlSet = new Set([item.image_url, ...(item.gallery_images || [])].filter(Boolean));
+      const prevUrls = new Set([prev.image_url, ...(prev.gallery_images || [])].filter(Boolean));
+      for (const prevUrl of prevUrls) {
+        if (!nextUrlSet.has(prevUrl)) {
+          await cleanupSupersededMedia(repo, prevUrl);
+        }
+      }
     }
     return c.json({ project: item });
   });
@@ -3194,7 +3284,12 @@ export function createApiApp() {
       target: existing.title,
     }));
     if (!deleted) return c.json({ error: 'Project not found.' }, 404);
-    await cleanupSupersededMedia(repo, deleted.image_url);
+    const urlsToCheck = new Set(
+      [deleted.image_url, ...(deleted.gallery_images || [])].filter(Boolean),
+    );
+    for (const url of urlsToCheck) {
+      await cleanupSupersededMedia(repo, url);
+    }
     return c.json({ ok: true });
   });
 
