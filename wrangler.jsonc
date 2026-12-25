@@ -1,0 +1,28 @@
+{
+  // Cloudflare Workers Static Assets configuration (Phase 1 foundation).
+  // Netlify (netlify.toml & netlify/functions/api.ts) remains intact as fallback.
+  // Phase 2 will add the Hyperdrive binding, runtime secrets, and full Hono API wiring.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "helping-hands-foundation-staging",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-10-12",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api",
+      "/api/*",
+      "/robots.txt",
+      "/sitemap.xml"
+    ]
+  },
+  "vars": {
+    "NODE_ENV": "production",
+    "TRUST_PROXY": "cloudflare"
+  },
+  "observability": {
+    "enabled": true
+  }
+}
