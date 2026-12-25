@@ -1,6 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { PUBLIC_SITE_FALLBACK } from '../data/publicSiteFallback';
 import { apiFetch, setAccessToken, setOnSessionExpired } from '../lib/api';
 import type { AuthUser, SiteData } from '../types';
+
+function isValidSiteData(value: unknown): value is SiteData {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<SiteData>;
+  return (
+    Boolean(candidate.settings && typeof candidate.settings === 'object') &&
+    Array.isArray(candidate.focusAreas) &&
+    Array.isArray(candidate.projects) &&
+    Array.isArray(candidate.team) &&
+    Array.isArray(candidate.partners)
+  );
+}
 
 export interface ToastAction {
   label: string;
@@ -23,6 +36,7 @@ interface AppContextValue {
   siteData: SiteData | null;
   loadingSite: boolean;
   siteError: string;
+  isUsingFallback: boolean;
   user: AuthUser | null;
   loadingAuth: boolean;
   refreshSite: (broadcast?: boolean, force?: boolean) => Promise<void>;
@@ -46,12 +60,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [siteData, setSiteData] = useState<SiteData | null>(null);
   const [loadingSite, setLoadingSite] = useState(true);
   const [siteError, setSiteError] = useState('');
+  const [isUsingFallback, setIsUsingFallback] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [cookieOpen, setCookieOpen] = useState(false);
   const initializedRef = useRef(false);
   const lastSiteFetchRef = useRef(0);
+  const hasLiveSiteDataRef = useRef(false);
   const inFlightSiteRef = useRef<Promise<void> | null>(null);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
@@ -119,8 +135,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             '/api/site',
             bypassCache ? { cache: 'no-store' } : undefined,
           );
+          if (!isValidSiteData(data)) {
+            throw new Error('Received invalid website content from the server.');
+          }
           lastSiteFetchRef.current = Date.now();
+          hasLiveSiteDataRef.current = true;
           setSiteData(data);
+          setIsUsingFallback(false);
+          setSiteError('');
           if (broadcast) {
             notifyOtherTabs();
           }
@@ -128,6 +150,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setSiteError(
             err instanceof Error ? err.message : 'Could not load website content. Please try again.',
           );
+          if (!hasLiveSiteDataRef.current) {
+            setSiteData(PUBLIC_SITE_FALLBACK);
+            setIsUsingFallback(true);
+          }
         } finally {
           setLoadingSite(false);
           if (inFlightSiteRef.current === req) {
@@ -264,6 +290,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       siteData,
       loadingSite,
       siteError,
+      isUsingFallback,
       user,
       loadingAuth,
       refreshSite,
@@ -278,6 +305,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       siteData,
       loadingSite,
       siteError,
+      isUsingFallback,
       user,
       loadingAuth,
       refreshSite,
